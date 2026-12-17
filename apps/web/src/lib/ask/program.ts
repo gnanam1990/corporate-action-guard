@@ -44,8 +44,8 @@ const ACTION_WORDS: readonly [ActionType, RegExp][] = [
   ['DEPOSIT', /\bdeposit\w*\b/i],
 ];
 
-/** An xStock symbol as people type it: letters ending in a lowercase x, such as AAPLx. */
-const SYMBOL = /\b([A-Z][A-Za-z]{0,9}x)\b/;
+/** An xStock symbol as people type it, such as AAPLx or AAPLX. The catalog match is exact. */
+const SYMBOL = /\b([A-Z][A-Za-z]{0,9}[xX])\b/;
 
 /**
  * Reads the action and the xStock from the question, in code. The model never chooses
@@ -122,18 +122,43 @@ interface Screen {
   readonly note: Block;
 }
 
+/**
+ * The only sentences a Note may carry, live or replay. The model copies one; it never writes
+ * its own, so it cannot tell the operator to act against the verdict.
+ */
+export const NOTES = {
+  needKey: 'Paste an integrator key above to run the read-only dry run for this asset.',
+  notRun: 'The dry run did not run, so this screen shows no verdict.',
+  verdict: 'The verdict is the guard rule on current evidence. This screen cannot change it.',
+  reasons: 'Each reason code comes from the guard itself. New evidence clears it, not this screen.',
+  window: 'Inside the guard window protected actions stop, even when the sources agree.',
+  noIncidents: 'No open incident is recorded here right now.',
+  incidents: 'An operator resolves an incident with written evidence. This screen only lists it.',
+  sources:
+    'The API and the chain are compared field by field. A gap on a required field stops protected actions.',
+  pickAsset: 'Name an xStock symbol such as AAPLx, or ask from an asset page.',
+  unknownAsset:
+    'That xStock is not in the catalog. Name another symbol, or ask from an asset page.',
+} as const;
+
+/** The approved sentences that are true for these facts. */
+export function allowedNotes(f: AskFacts): string[] {
+  const c = f.check;
+  return [
+    ...(c?.status === 'NOT_RUN' && c.reason === 'NO_KEY' ? [NOTES.needKey] : []),
+    ...(c?.status === 'NOT_RUN' ? [NOTES.notRun] : []),
+    ...(c?.status === 'EVALUATED' ? [NOTES.verdict] : []),
+    ...(c?.status === 'EVALUATED' && c.result.decision === 'BLOCK' ? [NOTES.reasons] : []),
+    ...(f.asset ? [NOTES.window, NOTES.sources] : []),
+    f.incidents.length === 0 ? NOTES.noIncidents : NOTES.incidents,
+    ...(f.asset === null ? [f.unresolved === null ? NOTES.pickAsset : NOTES.unknownAsset] : []),
+  ];
+}
+
 const checkNote = (f: AskFacts): Block =>
   f.check?.status === 'NOT_RUN'
-    ? note(
-        f.check.reason === 'NO_KEY'
-          ? 'Paste an integrator key above to run the read-only dry run for this asset.'
-          : 'The dry run did not run, so this screen shows no verdict.',
-        'warn',
-      )
-    : note(
-        'The verdict is the guard rule on current evidence. This screen cannot change it.',
-        isAllow(f) ? 'ok' : 'warn',
-      );
+    ? note(f.check.reason === 'NO_KEY' ? NOTES.needKey : NOTES.notRun, 'warn')
+    : note(NOTES.verdict, isAllow(f) ? 'ok' : 'warn');
 
 const SCREENS: Readonly<Record<Intent, (f: AskFacts) => Screen>> = {
   act: (f) => ({
@@ -144,37 +169,26 @@ const SCREENS: Readonly<Record<Intent, (f: AskFacts) => Screen>> = {
   why: (f) => ({
     heading: 'Reasons behind the verdict',
     blocks: [verdictBlock(f), matrixBlock(f), incidentBlock(f)],
-    note: note(
-      'Each reason code comes from the guard itself. New evidence clears it, not this screen.',
-      'warn',
-    ),
+    note:
+      f.check?.status === 'EVALUATED' && f.check.result.decision === 'BLOCK'
+        ? note(NOTES.reasons, 'warn')
+        : checkNote(f),
   }),
   schedule: (f) => ({
     heading: 'Next corporate action',
     blocks: [windowBlock(f), assetBlock(f)],
-    note: note(
-      'Inside the guard window every protected action stops until the sources agree again.',
-      'info',
-    ),
+    note: note(NOTES.window, 'info'),
   }),
   incidents: (f) => ({
     heading: 'Open incidents',
     blocks: [incidentBlock(f), healthBlock(f)],
     note:
-      f.incidents.length === 0
-        ? note('No open incident is recorded here right now.', 'info')
-        : note(
-            'An operator resolves an incident with written evidence. This screen only lists it.',
-            'info',
-          ),
+      f.incidents.length === 0 ? note(NOTES.noIncidents, 'info') : note(NOTES.incidents, 'info'),
   }),
   sources: (f) => ({
     heading: 'Source agreement',
     blocks: [matrixBlock(f), healthBlock(f)],
-    note: note(
-      'The API and the chain are compared field by field. A gap on a required field stops protected actions.',
-      'info',
-    ),
+    note: note(NOTES.sources, 'info'),
   }),
 };
 
@@ -182,12 +196,7 @@ function pickScreen(f: AskFacts): Screen {
   return {
     heading: 'Pick an xStock',
     blocks: [incidentBlock(f), healthBlock(f)],
-    note: note(
-      f.unresolved === null
-        ? 'Name an xStock symbol such as AAPLx, or ask from an asset page.'
-        : 'That xStock is not in the catalog. Name another symbol, or ask from an asset page.',
-      'info',
-    ),
+    note: note(f.unresolved === null ? NOTES.pickAsset : NOTES.unknownAsset, 'info'),
   };
 }
 
@@ -196,7 +205,9 @@ function pickScreen(f: AskFacts): Screen {
  * from the facts and fixed sentences; every figure is bound later by host components.
  */
 export function replayProgram(intent: Intent, facts: AskFacts): string {
-  const screen = facts.asset === null ? pickScreen(facts) : SCREENS[intent](facts);
+  // Incidents can be listed across every asset; every other screen needs one xStock.
+  const screen =
+    facts.asset === null && intent !== 'incidents' ? pickScreen(facts) : SCREENS[intent](facts);
   const present = screen.blocks.filter((b): b is Block => b !== null).slice(0, MAX_BLOCKS - 1);
   const [main, ...rest] = present;
   const blocks: Block[] = main
@@ -244,9 +255,10 @@ export function systemPrompt(): string {
       `An Answer takes one heading from this fixed list: ${HEADINGS.join('; ')}.`,
       'An Answer holds one to five panels, at most one of each component.',
       "Every reference must come from the request's facts, and a panel may only be used when its reference is present.",
-      'ReceiptBinding may only be used when the check decision is ALLOW.',
+      "Use only the panels listed in the request's panels, each with its listed reference.",
+      'When PreflightVerdict is listed and the question asks whether an action can happen or why it cannot, include PreflightVerdict.',
       "Use only the actions listed in the request's actions, each with a reference that the same panel shows.",
-      'Note text is a plain sentence with no digits, amounts, links, verdict or advice.',
+      "Note text must be copied exactly from the request's notes list. Never write your own sentence.",
       'Never use @ToAssistant or @OpenUrl, and never use components that are not listed above.',
     ],
   });
@@ -271,35 +283,36 @@ function offeredActions(f: AskFacts): string[] {
   ];
 }
 
+/** The panels these facts can fill, each with the one reference it takes. */
+function availablePanels(f: AskFacts): { component: string; ref: string | string[] }[] {
+  return [
+    ...(f.check ? [{ component: 'PreflightVerdict', ref: f.check.id }] : []),
+    ...(f.check && isAllow(f) ? [{ component: 'ReceiptBinding', ref: f.check.id }] : []),
+    ...(f.asset
+      ? ['AssetState', 'ActivationWindow', 'SourceMatrix'].map((component) => ({
+          component,
+          ref: f.asset!.assetId,
+        }))
+      : []),
+    ...(f.health ? [{ component: 'SourceHealth', ref: f.health.id }] : []),
+    ...(f.incidents.length > 0
+      ? [{ component: 'IncidentList', ref: f.incidents.map((i) => i.incidentId) }]
+      : []),
+  ];
+}
+
 /**
- * The user message. The model gets ids and kinds only: no figures, addresses, hashes,
- * evidence ids or explanations. The question is the operator's own free text, so it is
- * fenced as untrusted data and cannot close the fence.
+ * The user message. The model gets the panels it may use with their references, the notes
+ * it may copy, and the actions on offer. It never sees the decision, reason codes, figures,
+ * addresses, hashes or keys. The question is the operator's own free text, so it is fenced
+ * as untrusted data and cannot close the fence.
  */
 export function modelInput(question: string, intent: Intent, f: AskFacts): string {
   const safe = question.replace(/[<>]/g, ' ');
   const facts = {
     suggestedIntent: intent,
-    asset: f.asset
-      ? {
-          id: f.asset.assetId,
-          lifecycleState: f.asset.lifecycleState,
-          sourceAgreement: f.asset.sourceAgreement,
-          activationScheduled: f.asset.scheduledActivation !== null,
-        }
-      : null,
-    check: f.check
-      ? f.check.status === 'EVALUATED'
-        ? {
-            id: f.check.id,
-            actionType: f.check.actionType,
-            decision: f.check.result.decision,
-            reasonCodes: f.check.result.reasonCodes,
-          }
-        : { id: f.check.id, actionType: f.check.actionType, notRun: f.check.reason }
-      : null,
-    incidentIds: f.incidents.map((i) => i.incidentId),
-    healthId: f.health?.id ?? null,
+    panels: availablePanels(f),
+    notes: allowedNotes(f),
     actions: offeredActions(f),
   };
   return `<untrusted>${safe}</untrusted>\n\nFacts (references only):\n${JSON.stringify(facts)}`;
@@ -365,6 +378,10 @@ class ProgramChecker {
 
   constructor(private readonly f: AskFacts) {
     this.actions = new Set(offeredActions(f));
+  }
+
+  has(component: string): boolean {
+    return this.seen.has(component);
   }
 
   private fail(message: string) {
@@ -447,6 +464,9 @@ class ProgramChecker {
         return this.answer(p, depth);
       case 'Note':
         this.plainText(p['text'], 'note', MAX_NOTE_CHARS);
+        if (typeof p['text'] !== 'string' || !allowedNotes(f).includes(p['text'])) {
+          this.fail('note text is not one of the approved sentences for these facts');
+        }
         if (
           p['tone'] !== undefined &&
           p['tone'] !== null &&
@@ -507,7 +527,11 @@ class ProgramChecker {
 const parser = createParser(askSpec.toJSONSchema(), 'Answer');
 
 /** Parses with the SDK and fails closed on anything outside these facts. */
-export function validateProgram(program: string, facts: AskFacts): ValidationResult {
+export function validateProgram(
+  program: string,
+  facts: AskFacts,
+  intent?: Intent,
+): ValidationResult {
   if (program.length > MAX_PROGRAM_CHARS) {
     return { ok: false, errors: ['program exceeds the size bound'] };
   }
@@ -529,6 +553,11 @@ export function validateProgram(program: string, facts: AskFacts): ValidationRes
     const checker = new ProgramChecker(facts);
     checker.visit(parsed.root, 1);
     errors.push(...checker.errors);
+    // A "can I" or "why" answer always shows the guard verdict when one exists.
+    const needsVerdict = intent === 'act' || intent === 'why';
+    if (needsVerdict && facts.check !== null && !checker.has('PreflightVerdict')) {
+      errors.push('this question needs the PreflightVerdict panel');
+    }
   }
   return { ok: errors.length === 0, errors: [...new Set(errors)] };
 }

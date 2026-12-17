@@ -17,7 +17,7 @@ Now you can just ask. Type "Can I deposit 10 AAPLx today?" or "Why is it blocked
 OpenUI builds the screen that answers it: the dry-run verdict and its reason codes, the next
 corporate action, source agreement, or open incidents.
 
-OpenUI does: it picks and orders the panels for each question and writes one short note.
+OpenUI does: it picks and orders the panels for each question and picks one short note.
 The guard does: every verdict, reason code and figure, through a read-only dry run that signs
 nothing and writes nothing.
 

@@ -156,6 +156,30 @@ describe('POST /api/ask in live mode', () => {
     expect(String(done['program'])).toContain('PreflightVerdict');
   });
 
+  it('sends no unvalidated model text to the browser (PR review)', async () => {
+    const model = provider('root = Answer("You can deposit", [a])\na = BuyButton("AAPLx")\n');
+    const res = await handleAsk(
+      ask({ question: 'Can I deposit AAPLx?' }),
+      deps({ config: LIVE, modelFetch: model.fetch }),
+    );
+    const list = await events(res);
+    expect(list.some((e) => e.event === 'delta')).toBe(false);
+    expect(JSON.stringify(list)).not.toContain('BuyButton');
+  });
+
+  it('refuses a cleartext model URL for a remote host (PR review)', () => {
+    const live = { ASK_MODE: 'live', THESYS_API_KEY: 'k', MODEL_NAME: 'm' };
+    expect(readAskConfig({ ...live, MODEL_BASE_URL: 'http://models.example/v1' }).mode).toBe(
+      'replay',
+    );
+    expect(readAskConfig({ ...live, MODEL_BASE_URL: 'http://localhost:8080/v1' }).mode).toBe(
+      'live',
+    );
+    expect(readAskConfig({ ...live, MODEL_BASE_URL: 'https://models.example/v1' }).mode).toBe(
+      'live',
+    );
+  });
+
   it('falls back to the code-built program when the provider is down', async () => {
     const res = await handleAsk(
       ask({ question: 'Can I deposit AAPLx?' }),
@@ -239,6 +263,15 @@ describe('POST /api/ask refuses what it should', () => {
     );
     expect(res.status).toBe(400);
     expect(await res.text()).not.toContain('bad key');
+  });
+
+  it('says the API is unavailable instead of showing an empty or unknown answer (PR review)', async () => {
+    const down = async () => new Response('', { status: 503 });
+    const res = await handleAsk(
+      ask({ question: 'Any open incidents on AAPLx?' }),
+      deps({ apiFetch: down }),
+    );
+    expect(res.status).toBe(503);
   });
 
   it('rate limits', async () => {

@@ -31,6 +31,10 @@ describe('reading a question', () => {
     expect(classifyIntent('hello')).toBe('act');
   });
 
+  it('reads a symbol typed in capitals (PR review)', () => {
+    expect(parseQuestion('Can I deposit AAPLX today?').symbol).toBe('AAPLX');
+  });
+
   it('reads the action type and the xStock symbol in code, never from the model', () => {
     expect(parseQuestion('Can I deposit 10 AAPLx today?')).toEqual({
       actionType: 'DEPOSIT',
@@ -64,6 +68,18 @@ describe('the code-built program (replay mode and the fallback)', () => {
     const allow = replayProgram('act', facts({ check: check(allowResult) }));
     expect(allow).toContain('ReceiptBinding');
     expect(validateProgram(allow, facts({ check: check(allowResult) })).ok).toBe(true);
+  });
+
+  it('answers a global incident question without an asset (PR review)', () => {
+    const f = facts({ asset: null, check: null });
+    const program = replayProgram('incidents', f);
+    expect(program).toContain('IncidentList');
+    expect(program).not.toContain('Pick an xStock');
+    expect(validateProgram(program, f).ok).toBe(true);
+  });
+
+  it('keeps the guard window apart from source agreement in the schedule note (PR review)', () => {
+    expect(replayProgram('schedule', facts())).not.toMatch(/until the sources agree/);
   });
 
   it('asks for an xStock when none was resolved, and still validates', () => {
@@ -156,7 +172,7 @@ describe('the validator fails closed', () => {
   it('allows an ok-toned note only when the dry run says ALLOW', () => {
     const okNote = (f = facts()) =>
       validateProgram(
-        'root = Answer("Asset state", [a, n])\na = AssetState("AAPLx")\nn = Note("The asset state is below.", "ok")',
+        'root = Answer("Asset state", [a, n])\na = AssetState("AAPLx")\nn = Note("The verdict is the guard rule on current evidence. This screen cannot change it.", "ok")',
         f,
       ).ok;
     expect(okNote()).toBe(false);
@@ -171,6 +187,23 @@ describe('the validator fails closed', () => {
     ]) {
       expect(validateProgram(withNote(text), facts()).ok, text).toBe(false);
     }
+  });
+
+  it('accepts a note only when copied from the approved sentences that fit these facts (PR review)', () => {
+    const incidentsNote =
+      'An operator resolves an incident with written evidence. This screen only lists it.';
+    const noneNote = 'No open incident is recorded here right now.';
+    expect(validateProgram(withNote('Deposit now.'), facts()).ok).toBe(false);
+    expect(validateProgram(withNote(incidentsNote), facts()).ok).toBe(true);
+    expect(validateProgram(withNote(noneNote), facts()).ok).toBe(false);
+    expect(validateProgram(withNote(noneNote), facts({ incidents: [] })).ok).toBe(true);
+  });
+
+  it('requires the guard verdict panel on an action or reason answer (PR review)', () => {
+    const noVerdict = 'root = Answer("Asset state", [a])\na = AssetState("AAPLx")';
+    expect(validateProgram(noVerdict, facts(), 'act').ok).toBe(false);
+    expect(validateProgram(noVerdict, facts(), 'why').ok).toBe(false);
+    expect(validateProgram(noVerdict, facts(), 'schedule').ok).toBe(true);
   });
 
   it('rejects queries, oversize programs and empty programs', () => {
@@ -201,6 +234,19 @@ describe('the validator fails closed', () => {
 });
 
 describe('what the model is told and given', () => {
+  it('gives the model available panels and notes, not the decision or reason codes (PR review)', () => {
+    const input = modelInput('Can I deposit AAPLx?', 'act', facts());
+    for (const hidden of ['SOURCE_MISMATCH', 'BLOCK', 'PENDING', 'MISMATCH', 'lifecycle']) {
+      expect(input).not.toContain(hidden);
+    }
+    expect(input).toContain('PreflightVerdict');
+    expect(input).toContain('Each reason code comes from the guard itself.');
+    expect(input).not.toContain('ReceiptBinding');
+    expect(
+      modelInput('Can I deposit AAPLx?', 'act', facts({ check: check(allowResult) })),
+    ).toContain('ReceiptBinding');
+  });
+
   it('replaces the generic chat actions with the console navigation actions only', () => {
     const prompt = systemPrompt();
     expect(prompt).toContain('@OpenAsset');

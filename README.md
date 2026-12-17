@@ -217,8 +217,8 @@ OpenUI (`@openuidev/react-lang`) picks the panels that answer that question:
 | "When is the next split?"       | next corporate action and guard window, asset state            |
 | "Any open incidents?"           | open incidents, evidence sources                               |
 
-**What OpenUI does here:** it chooses and orders the panels for each question, and writes one
-short note. **What it never does:** decide ALLOW or BLOCK, write a figure, sign, trade, place
+**What OpenUI does here:** it chooses and orders the panels for each question, and picks one
+short note from a fixed list of sentences that are true for the facts. **What it never does:** decide ALLOW or BLOCK, write a figure, sign, trade, place
 an order, approve, or request a receipt.
 
 How it works:
@@ -231,10 +231,15 @@ How it works:
   the verdict shows **NOT CHECKED** instead of a guess.
 - The dry run uses a placeholder caller and recipient and an amount of one base unit. The real
   receipt in the Preflight Lab binds your own caller, recipient and amount.
-- The model sees ids and component names only, never figures or keys. The question is fenced
-  as untrusted text. Its program is checked with OpenUI's `createParser` plus our own rules
-  (known components and ids only, fixed headings, no numbers, links or advice words in the
-  note). Every component looks its figures up in the facts the route fetched.
+- The model sees the panels it may use with their ids, the note sentences it may copy and the
+  actions on offer. It never sees the decision, reason codes, figures or keys. The question
+  is fenced as untrusted text. Its program is checked with OpenUI's `createParser` plus our
+  own rules (known components and ids only, fixed headings, notes copied exactly from the
+  approved list, and the verdict panel required on "can I" and "why" questions). Model text
+  is not sent to the browser until it passes. Every component looks its figures up in the
+  facts the route fetched.
+- If the API cannot be read, the ask route answers with an error, never with an empty or
+  partial screen.
 - **Replay mode works with no model key.** It is the default (`ASK_MODE=replay`): the layout
   is built in code from the same facts. Live mode falls back to replay if the provider fails
   or its output is rejected, and the screen says which one you are seeing.

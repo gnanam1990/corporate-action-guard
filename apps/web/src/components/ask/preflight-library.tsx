@@ -258,17 +258,22 @@ const ActivationWindow = defineComponent({
     const facts = useFacts();
     const asset = facts?.asset;
     if (!asset || asset.assetId !== props.assetId) return null;
-    const guard = facts?.check?.status === 'EVALUATED' ? facts.check.result.guardWindow : null;
+    const evaluated = facts?.check?.status === 'EVALUATED' ? facts.check.result : null;
+    const guard = evaluated?.guardWindow ?? null;
+    // The dry run read the evidence last, so its activation and window belong together.
+    const activation = evaluated
+      ? evaluated.evidence.scheduledActivation
+      : asset.scheduledActivation;
     return (
       <div className="ask-panel" aria-label="Activation window">
         <p className="ask-panel__label">Next corporate action</p>
-        {asset.scheduledActivation === null ? (
+        {activation === null ? (
           <p className="detail-note">No corporate action is scheduled in the evidence.</p>
         ) : (
           <dl className="detail-grid">
             <div className="detail-row">
               <dt>Scheduled activation (UTC)</dt>
-              <dd className="mono">{asset.scheduledActivation}</dd>
+              <dd className="mono">{activation}</dd>
             </div>
             {guard !== null && (
               <div className="detail-row">
@@ -284,7 +289,7 @@ const ActivationWindow = defineComponent({
             </div>
           </dl>
         )}
-        {guard === null && asset.scheduledActivation !== null && (
+        {guard === null && activation !== null && (
           <p className="detail-note">
             The guard window bounds come from the dry run. Run it with a key to see them.
           </p>

@@ -62,6 +62,8 @@ export async function* streamCompletion(
     for (;;) {
       const { done, value } = await reader.read();
       buffer += decoder.decode(value, { stream: !done });
+      // A line that never ends must not grow without bound: the raw buffer is capped too.
+      if (buffer.length > MAX_STREAM_CHARS) throw new ProviderError('provider line too long');
       const lines = buffer.split('\n');
       buffer = done ? '' : (lines.pop() ?? '');
       for (const line of lines) {

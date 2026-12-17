@@ -53,16 +53,32 @@ const numberOr = (raw: string | undefined, fallback: number, max: number) => {
     : fallback;
 };
 
-/** Live mode only when it is asked for and a key and a model are both configured. */
+/** The model key travels only over HTTPS, or plain HTTP to this machine. */
+function sendsKeySafely(baseUrl: string): boolean {
+  try {
+    const url = new URL(baseUrl);
+    if (url.protocol === 'https:') return true;
+    return url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
+  } catch {
+    return false;
+  }
+}
+
+/** Live mode only when it is asked for, a key and a model are configured, and the URL is safe. */
 export function readAskConfig(env: Readonly<Record<string, string | undefined>>): AskConfig {
   const apiKey = env['THESYS_API_KEY']?.trim() || undefined;
   const modelName = env['MODEL_NAME']?.trim() || undefined;
-  const live = env['ASK_MODE'] === 'live' && apiKey !== undefined && modelName !== undefined;
+  const baseUrl = env['MODEL_BASE_URL']?.trim() || DEFAULT_MODEL_BASE_URL;
+  const live =
+    env['ASK_MODE'] === 'live' &&
+    apiKey !== undefined &&
+    modelName !== undefined &&
+    sendsKeySafely(baseUrl);
   return {
     mode: live ? 'live' : 'replay',
     apiKey,
     modelName,
-    baseUrl: env['MODEL_BASE_URL']?.trim() || DEFAULT_MODEL_BASE_URL,
+    baseUrl,
     timeoutMs: numberOr(env['ASK_MODEL_TIMEOUT_MS'], 20_000, 60_000),
     delayMs: numberOr(env['ASK_DELAY_MS'], 60, 1_000),
   };
@@ -190,16 +206,21 @@ export async function handleAsk(request: Request, deps: AskDeps): Promise<Respon
   const { question } = parsed.data;
   const read = parseQuestion(question);
   const intent = classifyIntent(question);
-  const facts = await buildFacts(
-    { baseUrl: deps.apiBaseUrl, fetch: deps.apiFetch },
-    {
-      assetId: parsed.data.assetId,
-      symbol: parsed.data.assetId === undefined ? read.symbol : undefined,
-      actionType: parsed.data.actionType ?? read.actionType,
-      target: deps.target,
-      integratorKey,
-    },
-  );
+  let facts: AskFacts;
+  try {
+    facts = await buildFacts(
+      { baseUrl: deps.apiBaseUrl, fetch: deps.apiFetch },
+      {
+        assetId: parsed.data.assetId,
+        symbol: parsed.data.assetId === undefined ? read.symbol : undefined,
+        actionType: parsed.data.actionType ?? read.actionType,
+        target: deps.target,
+        integratorKey,
+      },
+    );
+  } catch {
+    return problem(503, 'The guard API could not be read, so no answer is shown. Try again.');
+  }
 
   const mode = deps.config.mode;
   const digest = digestOf(facts);
@@ -215,7 +236,7 @@ export async function handleAsk(request: Request, deps: AskDeps): Promise<Respon
       send('facts', { facts, digest, mode });
       const done =
         mode === 'live'
-          ? await streamLive(deps, question, intent, facts, upstream.signal, emit)
+          ? await streamLive(deps, question, intent, facts, upstream.signal)
           : await streamReplay(deps, intent, facts, upstream.signal, emit);
       send('done', done);
       controller.close();
@@ -253,14 +274,13 @@ async function streamReplay(
   return { mode: 'replay', intent, program };
 }
 
-/** Streams the model's pieces through, then validates the whole program against the facts. */
+/** Collects the model's program, validates it against the facts, and only then sends it. */
 async function streamLive(
   deps: AskDeps,
   question: string,
   intent: Intent,
   facts: AskFacts,
   signal: AbortSignal,
-  emit: (text: string) => void,
 ): Promise<Done> {
   const fallback = replayProgram(intent, facts);
   const { config } = deps;
@@ -280,15 +300,15 @@ async function streamLive(
     );
     for await (const piece of live) {
       if (signal.aborted) break;
+      // Model text stays on the server until the whole program has been validated.
       text += piece;
-      emit(piece);
     }
   } catch {
     // The reason stays generic: provider error bodies are not shown to the operator.
     return { mode: 'replay', intent, program: fallback, fallback: 'provider_unavailable' };
   }
   const program = extractProgram(text);
-  const check = validateProgram(program, facts);
+  const check = validateProgram(program, facts, intent);
   return check.ok
     ? { mode: 'live', intent, program }
     : {

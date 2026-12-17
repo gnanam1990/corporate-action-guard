@@ -166,13 +166,23 @@ export function isDryRunResult(raw: unknown): raw is DryRunResult {
   );
 }
 
+/** The API could not be read, so the ask route answers with an error, not a partial screen. */
+export class FactsUnavailable extends Error {
+  constructor(readonly what: string) {
+    super(`The guard API could not be read (${what}).`);
+    this.name = 'FactsUnavailable';
+  }
+}
+
 // ---------------- the five Query tools ----------------
 
 /** asset_state: the asset projection, exactly as GET /v1/assets/:id serves it. */
 export async function assetState(client: FactsClient, assetId: string): Promise<Asset | null> {
   if (!ASSET_ID.test(assetId)) return null;
   const got = await call(client, `/v1/assets/${encodeURIComponent(assetId)}`, isAsset);
-  return got.ok ? got.data : null;
+  if (got.ok) return got.data;
+  if (got.status === 404) return null;
+  throw new FactsUnavailable('asset');
 }
 
 /** Resolves a symbol a person typed (for example AAPLx) to one asset, by exact match only. */
@@ -183,7 +193,7 @@ export async function findAsset(client: FactsClient, symbol: string): Promise<As
     `/v1/assets?search=${encodeURIComponent(symbol)}&limit=10`,
     isAssetPage,
   );
-  if (!got.ok) return null;
+  if (!got.ok) throw new FactsUnavailable('asset search');
   const wanted = symbol.toLowerCase();
   return (
     got.data.items.find(
@@ -209,7 +219,9 @@ export async function openIncidents(
 ): Promise<readonly Incident[]> {
   const scope = assetId === null ? '' : `&assetId=${encodeURIComponent(assetId)}`;
   const got = await call(client, `/v1/incidents?status=OPEN&limit=20${scope}`, isIncidentPage);
-  return got.ok ? got.data.items : [];
+  // A failed read is not an empty list: the screen must not say no incident is open.
+  if (!got.ok) throw new FactsUnavailable('incidents');
+  return got.data.items;
 }
 
 /** source_health: whether each evidence source is reachable right now. */
