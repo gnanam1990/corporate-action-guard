@@ -1,4 +1,5 @@
 import { AppShell } from '@/components/app-shell';
+import { AskBar } from '@/components/ask/ask-bar';
 import { PreflightForm } from '@/components/preflight-form';
 import { InlineAlert } from '@/components/primitives';
 import { api } from '@/lib/api';
@@ -96,6 +97,8 @@ export default async function PreflightPage() {
           </InlineAlert>
         </div>
       )}
+
+      <AskBar />
 
       <PreflightForm apiBaseUrl={apiBaseUrl} deployment={deployment} />
 

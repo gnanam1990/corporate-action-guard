@@ -3,6 +3,7 @@ import {
   assetFilterSchema,
   fixtureEvidenceSchema,
   healthResponseSchema,
+  preflightDryRunResponseSchema,
   preflightRequestSchema,
   preflightResponseSchema,
   reviewResolutionSchema,
@@ -20,7 +21,7 @@ import {
  * CI regenerates this and fails on any diff.
  */
 
-export const API_VERSION = '1.1.0';
+export const API_VERSION = '1.2.0';
 
 function jsonSchema(schema: z.ZodType): Record<string, unknown> {
   return z.toJSONSchema(schema, { io: 'input', target: 'draft-2020-12' }) as Record<
@@ -96,6 +97,7 @@ export function buildOpenApiDocument(): Record<string, unknown> {
         PreflightRequest: jsonSchema(preflightRequestSchema),
         // A discriminated union: a BLOCK carrying a receipt is not representable.
         PreflightResponse: jsonSchema(preflightResponseSchema),
+        PreflightDryRunResponse: jsonSchema(preflightDryRunResponseSchema),
         ReviewResolution: jsonSchema(reviewResolutionSchema),
         FixtureEvidence: jsonSchema(fixtureEvidenceSchema),
       },
@@ -287,6 +289,35 @@ export function buildOpenApiDocument(): Record<string, unknown> {
             '409': problemResponse(
               'The idempotency key is in progress or was reused for a different request.',
             ),
+            '429': problemResponse('Rate limited.'),
+          },
+        },
+      },
+      '/v1/preflight/dry-run': {
+        post: {
+          tags: ['preflight'],
+          summary: 'Evaluate one exact operation without authorizing it.',
+          description:
+            'Returns the same ALLOW or BLOCK decision and reason codes as /v1/preflight, but signs nothing, ' +
+            'returns no receipt, writes no journal entry and needs no Idempotency-Key. A dry-run ALLOW cannot ' +
+            'be used on chain. It exists for screens that explain a decision.',
+          security: [{ apiKey: [] }],
+          requestBody: {
+            required: true,
+            content: {
+              'application/json': { schema: { $ref: '#/components/schemas/PreflightRequest' } },
+            },
+          },
+          responses: {
+            '200': json(
+              'PreflightDryRunResponse',
+              'The decision and reason codes. Never a receipt or a signature.',
+            ),
+            '400': problemResponse('Invalid request.'),
+            '401': problemResponse(
+              'Authentication failed. The body is identical for every failure reason.',
+            ),
+            '403': problemResponse('The key lacks the integrator:preflight scope.'),
             '429': problemResponse('Rate limited.'),
           },
         },

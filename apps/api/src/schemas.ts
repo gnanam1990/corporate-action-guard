@@ -178,6 +178,45 @@ export const preflightResponseSchema = z.discriminatedUnion('decision', [
 
 export type PreflightResponse = z.infer<typeof preflightResponseSchema>;
 
+/**
+ * The read-only dry-run response.
+ *
+ * Strict, so a receipt, a signature, or any other field cannot be added to it. `dryRun` and
+ * `receiptIssued` are literals: a dry run that claimed to have issued a receipt would not
+ * parse. An ALLOW carries no reason; a BLOCK carries at least one.
+ */
+export const preflightDryRunResponseSchema = z
+  .object({
+    dryRun: z.literal(true),
+    receiptIssued: z.literal(false),
+    decision: z.enum(['ALLOW', 'BLOCK']),
+    requestId: z.string(),
+    evaluatedAt: z.string(),
+    actionType: z.enum(['DEPOSIT', 'WITHDRAW', 'TRANSFER', 'REDEEM']),
+    chainId: z.number().int(),
+    reasonCodes: z.array(z.string()),
+    reasonExplanations: z.array(z.object({ code: z.string(), explanation: z.string() }).strict()),
+    evidence: z
+      .object({
+        apiEvidenceAgeMs: z.number().nullable(),
+        chainEvidenceAgeMs: z.number().nullable(),
+        evidenceIds: z.array(z.string()),
+        blockNumber: z.string().nullable(),
+        blockHash: z.string().nullable(),
+        scheduledActivation: z.string().nullable(),
+      })
+      .strict(),
+    guardWindow: z.object({ opensAt: z.string(), closesAt: z.string() }).strict().nullable(),
+    operationDigest: z.string(),
+  })
+  .strict()
+  .refine(
+    (r) => (r.decision === 'ALLOW') === (r.reasonCodes.length === 0),
+    'An ALLOW carries no reason code and a BLOCK carries at least one.',
+  );
+
+export type PreflightDryRunResponse = z.infer<typeof preflightDryRunResponseSchema>;
+
 export const reviewResolutionSchema = z
   .object({
     // No one-click "mark safe": a specific written reason is mandatory.

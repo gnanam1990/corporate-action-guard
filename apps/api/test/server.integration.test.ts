@@ -601,6 +601,61 @@ describe('preflight over HTTP', () => {
   });
 });
 
+/**
+ * The read-only dry run behind the console's OpenUI ask screen. Same decision as the real
+ * preflight; never a receipt, never a journal row, never an idempotency claim.
+ */
+describe('preflight dry run over HTTP', () => {
+  const count = async (table: 'evidence_events' | 'idempotency_keys') =>
+    (await pool.query<{ n: number }>(`SELECT count(*)::int AS n FROM ${table}`)).rows[0]?.n ?? -1;
+
+  it('rejects a dry run with no key, and with a key lacking the integrator scope', async () => {
+    expect((await post('/v1/preflight/dry-run', preflightBody())).statusCode).toBe(401);
+    const operator = await post('/v1/preflight/dry-run', preflightBody(), {
+      'x-api-key': OPERATOR_KEY,
+    });
+    expect(operator.statusCode).toBe(403);
+  });
+
+  it('ALLOWs without a receipt, and writes nothing', async () => {
+    const eventsBefore = await count('evidence_events');
+    const keysBefore = await count('idempotency_keys');
+    const res = await post('/v1/preflight/dry-run', preflightBody(), {
+      'x-api-key': INTEGRATOR_KEY,
+    });
+    expect(res.statusCode).toBe(200);
+    const body = res.json();
+    expect(body.decision).toBe('ALLOW');
+    expect(body.dryRun).toBe(true);
+    expect(body.receiptIssued).toBe(false);
+    expect(body.receipt).toBeUndefined();
+    expect(res.body).not.toContain('signature');
+    expect(await count('evidence_events')).toBe(eventsBefore);
+    expect(await count('idempotency_keys')).toBe(keysBefore);
+  });
+
+  it('BLOCKs with reason codes when evidence disagrees, and writes nothing', async () => {
+    const eventsBefore = await count('evidence_events');
+    evidenceOverride = { sourceComparison: { ...matching, agreement: 'MISMATCH' } };
+    const res = await post('/v1/preflight/dry-run', preflightBody(), {
+      'x-api-key': INTEGRATOR_KEY,
+    });
+    evidenceOverride = {};
+    expect(res.json().decision).toBe('BLOCK');
+    expect(res.json().reasonCodes).toContain('SOURCE_MISMATCH');
+    expect(await count('evidence_events')).toBe(eventsBefore);
+  });
+
+  it('rejects an invalid body with a problem response', async () => {
+    const res = await post(
+      '/v1/preflight/dry-run',
+      { ...preflightBody(), amount: '1.5' },
+      { 'x-api-key': INTEGRATOR_KEY },
+    );
+    expect(res.statusCode).toBe(400);
+  });
+});
+
 describe('operator review', () => {
   it('rejects a one-click mark-safe', async () => {
     const res = await post(

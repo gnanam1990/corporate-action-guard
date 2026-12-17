@@ -77,9 +77,29 @@ courtesy. **If the fallback were poor, there would be pressure to accept unvalid
 output — and at that moment the model is in the decision path.** A test asserts the fallback
 carries real content.
 
+## The ask screen (OpenUI) sits outside this boundary too
+
+The console's ask bar ("Can I act on this xStock today?") is a second model consumer. It is
+built to the same rules, in `apps/web/src/lib/ask` and `apps/web/src/components/ask`:
+
+- It lives in `@cag/web`, which the layering rule already isolates, so it can import neither
+  `@cag/domain` nor `@cag/explainer`. A unit test checks the ask files directly.
+- It reads facts over HTTP only. Its single preflight call is the read-only
+  `POST /v1/preflight/dry-run`, which runs the guard but signs nothing, issues no receipt and
+  writes nothing.
+- The model only chooses and orders panels from a fixed list, and copies one note from a
+  fixed list of sentences that are true for the facts. It writes no text of its own. The
+  verdict, reason codes and every figure come from the API facts, never from the model.
+- The model sees the panels it may use with their ids, never the decision, reason codes,
+  figures or keys. The question is fenced as untrusted text. Its text reaches the browser
+  only after it passes validation.
+- Output is validated with OpenUI's `createParser` and our own rules. A rejected program, or a
+  provider failure, falls back to a layout built in code from the same facts. That replay
+  mode is also the default when no model key is set.
+
 ## What is NOT implemented
 
-No provider is wired in. The package contains the boundary, the validation, the injection
+No provider is wired into `@cag/explainer`. The package contains the boundary, the validation, the injection
 handling, and the fallback — the parts that make an integration safe — but no call to any
 model API.
 

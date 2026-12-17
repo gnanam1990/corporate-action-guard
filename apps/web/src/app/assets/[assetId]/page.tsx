@@ -1,5 +1,6 @@
 import { notFound } from 'next/navigation';
 import { AppShell } from '@/components/app-shell';
+import { AskBar } from '@/components/ask/ask-bar';
 import { CopyButton } from '@/components/copy-button';
 import { truncateAddress } from '@/components/format';
 import { AddressLink } from '@/components/links';
@@ -56,6 +57,8 @@ export default async function AssetDetailPage({
       ) : (
         <>
           <AssetDetail asset={result.data} />
+
+          <AskBar assetId={result.data.assetId} symbol={result.data.symbol} />
 
           <section aria-labelledby="comparison-heading" className="detail-section">
             <h2 id="comparison-heading" className="section-title">

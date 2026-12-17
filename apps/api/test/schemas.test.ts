@@ -161,6 +161,7 @@ describe('OpenAPI contract', () => {
       '/v1/system/source-health',
       '/v1/incidents',
       '/v1/preflight',
+      '/v1/preflight/dry-run',
       '/v1/testnet/fixture-evidence',
       '/v1/incidents/{incidentId}/review-resolution',
     ]) {

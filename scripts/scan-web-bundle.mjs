@@ -25,6 +25,8 @@ const FORBIDDEN_NAMES = [
   'AWS_KMS_KEY_ID',
   'XLAYER_MAINNET_RPC_URL',
   'XLAYER_TESTNET_RPC_URL',
+  // The OpenUI ask route's model key. Read only by app/api/ask on the server.
+  'THESYS_API_KEY',
 ];
 
 /** Value-shaped patterns that must never appear in client output. */

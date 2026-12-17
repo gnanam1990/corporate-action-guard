@@ -205,6 +205,61 @@ binds a live API ALLOW to a successful protected-vault transaction.
 **Still not verified:** production xStocks scheduling compatibility, production KMS/IAM,
 a deployed public console and operations stack, and any external audit.
 
+## Ask the guard — "Can I act on this xStock today?" (OpenUI)
+
+The Preflight Lab and every asset page have an ask bar. An operator asks in plain words, and
+OpenUI (`@openuidev/react-lang`) picks the panels that answer that question:
+
+| Question                        | Panels on screen                                               |
+| ------------------------------- | -------------------------------------------------------------- |
+| "Can I deposit 10 AAPLx today?" | dry-run verdict, asset state, receipt binding (only on ALLOW)  |
+| "Why is it blocked?"            | dry-run verdict with reason codes, source agreement, incidents |
+| "When is the next split?"       | next corporate action and guard window, asset state            |
+| "Any open incidents?"           | open incidents, evidence sources                               |
+
+**What OpenUI does here:** it chooses and orders the panels for each question, and picks one
+short note from a fixed list of sentences that are true for the facts. **What it never does:** decide ALLOW or BLOCK, write a figure, sign, trade, place
+an order, approve, or request a receipt.
+
+How it works:
+
+- `POST /api/ask` (Next.js, server only) reads the facts from the API over HTTP: the asset,
+  source comparison, open incidents, source health, and the new **read-only
+  `POST /v1/preflight/dry-run`**. The dry run runs the same guard as `/v1/preflight` but signs
+  nothing, issues no receipt, and writes nothing to the database. It still needs an
+  `integrator:preflight` key. Paste one into the ask bar (kept in that browser tab only) or
+  the verdict shows **NOT CHECKED** instead of a guess.
+- The dry run uses a placeholder caller and recipient and an amount of one base unit. The real
+  receipt in the Preflight Lab binds your own caller, recipient and amount.
+- The model sees the panels it may use with their ids, the note sentences it may copy and the
+  actions on offer. It never sees the decision, reason codes, figures or keys. The question
+  is fenced as untrusted text. Its program is checked with OpenUI's `createParser` plus our
+  own rules (known components and ids only, fixed headings, notes copied exactly from the
+  approved list, and the verdict panel required on "can I" and "why" questions). Model text
+  is not sent to the browser until it passes. Every component looks its figures up in the
+  facts the route fetched.
+- If the API cannot be read, the ask route answers with an error, never with an empty or
+  partial screen.
+- **Replay mode works with no model key.** It is the default (`ASK_MODE=replay`): the layout
+  is built in code from the same facts. Live mode falls back to replay if the provider fails
+  or its output is rejected, and the screen says which one you are seeing.
+- Panel buttons only open existing console pages (asset, Preflight Lab, incidents).
+- The ask path imports no workspace package, so `@cag/domain` and `@cag/explainer` stay out.
+  A unit test checks this, and that `/v1/preflight/dry-run` is the only preflight path it
+  calls.
+
+Run it:
+
+```bash
+# API and console as in "Try it" above, then open http://localhost:3000/preflight
+# Optional live mode (server env only; the key never reaches the browser):
+ASK_MODE=live THESYS_API_KEY=... MODEL_NAME=... pnpm --filter @cag/web dev
+```
+
+Limits: results are labelled **TESTNET FIXTURE** for chain 1952 and **NOT AUDITED**. This is
+not advice. The live mode was not exercised against a paid provider in CI; CI covers replay,
+validation and the fallback.
+
 ## Licence
 
 MIT. See [`LICENSE`](LICENSE).

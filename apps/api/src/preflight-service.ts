@@ -8,10 +8,11 @@ import {
   type CanonicalityResult,
   type ChainId,
   type PreflightInput,
+  type PreflightResult,
   type SourceComparison,
 } from '@cag/domain';
 import { computeOperationDigest, type Operation, type ReceiptSigningProvider } from '@cag/receipts';
-import type { PreflightRequest, PreflightResponse } from './schemas.js';
+import type { PreflightDryRunResponse, PreflightRequest, PreflightResponse } from './schemas.js';
 
 /**
  * The preflight service.
@@ -63,14 +64,13 @@ export interface PreflightDeps {
 
 const iso = (ms: number): string => new Date(ms).toISOString();
 
-export async function runPreflight(
+/** The domain input for one request. Shared by the real preflight and the dry run. */
+function buildPreflightInput(
   request: PreflightRequest,
   evidence: EvidenceBundle,
-  deps: PreflightDeps,
-): Promise<PreflightResponse> {
-  const now = instant(deps.nowMs);
-
-  const input: PreflightInput = {
+  policy: PreflightPolicy,
+): PreflightInput {
+  return {
     action: {
       chainId: request.chainId as ChainId,
       target: request.target.toLowerCase() as never,
@@ -81,9 +81,9 @@ export async function runPreflight(
       amount: BigInt(request.amount),
       expectedMultiplierNonce: BigInt(request.expectedMultiplierNonce),
     },
-    supportedChainIds: deps.policy.supportedChainIds as readonly ChainId[],
-    supportedTargets: deps.policy.supportedTargets.map((target) => target.toLowerCase()) as never,
-    supportedActionTypes: deps.policy.supportedActionTypes,
+    supportedChainIds: policy.supportedChainIds as readonly ChainId[],
+    supportedTargets: policy.supportedTargets.map((target) => target.toLowerCase()) as never,
+    supportedActionTypes: policy.supportedActionTypes,
     ...(evidence.chainId === undefined ? {} : { evidenceChainId: evidence.chainId as ChainId }),
     assetKnown: evidence.assetKnown,
     ...(evidence.registryTokenAddress === undefined
@@ -106,8 +106,8 @@ export async function runPreflight(
     ...(evidence.scheduledActivationMs === undefined
       ? {}
       : { scheduledActivation: instant(evidence.scheduledActivationMs) }),
-    guardBefore: millis(deps.policy.guardBeforeMs),
-    guardAfter: millis(deps.policy.guardAfterMs),
+    guardBefore: millis(policy.guardBeforeMs),
+    guardAfter: millis(policy.guardAfterMs),
     ...(evidence.apiObservedAtMs === undefined
       ? {}
       : { apiObservedAt: instant(evidence.apiObservedAtMs) }),
@@ -115,17 +115,17 @@ export async function runPreflight(
       ? {}
       : { chainObservedAt: instant(evidence.chainObservedAtMs) }),
     freshness: {
-      apiMaxAge: millis(deps.policy.apiMaxAgeMs),
-      chainMaxAge: millis(deps.policy.chainMaxAgeMs),
+      apiMaxAge: millis(policy.apiMaxAgeMs),
+      chainMaxAge: millis(policy.chainMaxAgeMs),
     },
     manualReviewOpen: evidence.manualReviewOpen,
   };
+}
 
-  const result = evaluatePreflight(input, now);
-
-  const operation: Operation = {
+function operationOf(request: PreflightRequest, policy: PreflightPolicy): Operation {
+  return {
     chainId: request.chainId,
-    verifyingContract: deps.policy.verifyingContract,
+    verifyingContract: policy.verifyingContract,
     caller: request.caller,
     target: request.target,
     asset: request.asset,
@@ -135,15 +135,31 @@ export async function runPreflight(
     amount: BigInt(request.amount),
     expectedMultiplierNonce: BigInt(request.expectedMultiplierNonce),
   };
-  const operationDigest = computeOperationDigest(operation);
+}
 
-  const evidenceBlock = {
+function evidenceBlockOf(evidence: EvidenceBundle, result: PreflightResult) {
+  return {
     apiEvidenceAgeMs: result.apiEvidenceAgeMs ?? null,
     chainEvidenceAgeMs: result.chainEvidenceAgeMs ?? null,
     evidenceIds: [...evidence.evidenceIds],
     blockNumber: evidence.blockNumber?.toString() ?? null,
     blockHash: evidence.blockHash ?? null,
   };
+}
+
+export async function runPreflight(
+  request: PreflightRequest,
+  evidence: EvidenceBundle,
+  deps: PreflightDeps,
+): Promise<PreflightResponse> {
+  const now = instant(deps.nowMs);
+  const input = buildPreflightInput(request, evidence, deps.policy);
+
+  const result = evaluatePreflight(input, now);
+
+  const operation = operationOf(request, deps.policy);
+  const operationDigest = computeOperationDigest(operation);
+  const evidenceBlock = evidenceBlockOf(evidence, result);
 
   if (result.decision === 'BLOCK') {
     const reasons = orderReasons(result.reasons);
@@ -199,5 +215,59 @@ export async function runPreflight(
       verifyingContract: signed.verifyingContract,
       chainId: signed.chainId,
     },
+  };
+}
+
+export interface PreflightDryRunDeps {
+  readonly policy: PreflightPolicy;
+  /** Supplied by the caller; nothing here reads a clock. */
+  readonly nowMs: number;
+  readonly requestId: string;
+}
+
+/**
+ * The same decision as {@link runPreflight}, with no side effect at all.
+ *
+ * It takes no signer, so it cannot sign. It returns no receipt, so nothing it returns can
+ * authorize an operation on chain. It writes no journal row and claims no idempotency key:
+ * the route calls it outside any transaction. The console's OpenUI ask screen uses this and
+ * only this, so a generated screen can show a verdict but can never obtain a receipt.
+ */
+export function runPreflightDryRun(
+  request: PreflightRequest,
+  evidence: EvidenceBundle,
+  deps: PreflightDryRunDeps,
+): PreflightDryRunResponse {
+  const result = evaluatePreflight(
+    buildPreflightInput(request, evidence, deps.policy),
+    instant(deps.nowMs),
+  );
+  const reasons = result.decision === 'BLOCK' ? orderReasons(result.reasons) : [];
+  const activation = evidence.scheduledActivationMs;
+  return {
+    dryRun: true,
+    receiptIssued: false,
+    decision: result.decision,
+    requestId: deps.requestId,
+    evaluatedAt: iso(deps.nowMs),
+    actionType: request.actionType,
+    chainId: request.chainId,
+    reasonCodes: [...reasons],
+    reasonExplanations: reasons.map((code: BlockReason) => ({
+      code,
+      explanation: REASON_EXPLANATION[code],
+    })),
+    evidence: {
+      ...evidenceBlockOf(evidence, result),
+      scheduledActivation: activation === undefined ? null : iso(activation),
+    },
+    guardWindow:
+      activation === undefined
+        ? null
+        : {
+            opensAt: iso(activation - deps.policy.guardBeforeMs),
+            closesAt: iso(activation + deps.policy.guardAfterMs),
+          },
+    operationDigest: computeOperationDigest(operationOf(request, deps.policy)),
   };
 }

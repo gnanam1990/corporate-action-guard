@@ -1249,3 +1249,92 @@ body {
   color: var(--text-muted);
   font-size: var(--text-xs);
 }
+
+/* --- Ask bar (OpenUI "Can I act on this xStock today?") --- */
+
+.ask-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-3);
+  margin-top: var(--space-4);
+}
+
+.ask-form .filters__field:first-child {
+  flex: 1 1 22rem;
+}
+
+.ask-suggestions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-top: var(--space-3);
+}
+
+.ask-chip {
+  min-height: var(--touch-target-min);
+  padding: 0 var(--space-3);
+  background: var(--surface-inset);
+  color: var(--text-primary);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  font: inherit;
+  font-size: var(--text-sm);
+  cursor: pointer;
+}
+
+.ask-chip:hover:not(:disabled) {
+  border-color: var(--action-primary);
+}
+
+.ask-chip:disabled,
+.filters__submit:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+.ask-result {
+  margin-top: var(--space-4);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--border-subtle);
+}
+
+.ask-labels {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0 0 var(--space-3);
+}
+
+.ask-labels .detail-note {
+  margin: 0;
+}
+
+.ask-answer {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.ask-panel {
+  padding: var(--space-3);
+  background: var(--surface-inset);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+}
+
+.ask-panel__label {
+  margin: 0 0 var(--space-2);
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.ask-verdict {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
