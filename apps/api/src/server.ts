@@ -25,12 +25,18 @@ import { verifyMessage } from 'viem';
 import { authenticate, hasScope, type ApiKeyRecord, type Scope } from './auth.js';
 import { problem, type ProblemDetails } from './problem.js';
 import { API_VERSION } from './openapi.js';
-import { runPreflight, type EvidenceBundle, type PreflightPolicy } from './preflight-service.js';
+import {
+  runPreflight,
+  runPreflightDryRun,
+  type EvidenceBundle,
+  type PreflightPolicy,
+} from './preflight-service.js';
 import {
   assetFilterSchema,
   fixtureEvidenceSchema,
   idempotencyKeySchema,
   incidentFilterSchema,
+  preflightDryRunResponseSchema,
   preflightRequestSchema,
   reviewResolutionSchema,
   timelineQuerySchema,
@@ -67,6 +73,9 @@ declare module 'fastify' {
     principal?: { id: string; keyId: string; scopes: readonly Scope[] };
   }
 }
+
+/** Dry runs read evidence on every call, so they get a tighter limit than the global 300. */
+const DRY_RUN_PER_MINUTE = 60;
 
 const send = (reply: FastifyReply, details: ProblemDetails): FastifyReply =>
   reply.code(details.status).type('application/problem+json').send(details);
@@ -514,6 +523,56 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
       metrics.increment('cag_preflight_decisions_total', { decision: response.decision });
 
       return response;
+    },
+  );
+
+  /**
+   * The read-only dry run.
+   *
+   * The same decision as `/v1/preflight`, with every side effect removed: no signer is
+   * passed, so nothing can be signed; no transaction is opened, so no journal row or
+   * idempotency key is written; and the response schema is strict, so no receipt can ride
+   * along. It exists for screens that explain a decision (the console's OpenUI ask screen)
+   * and must never be able to obtain one. It still requires the integrator scope and has a
+   * tighter rate limit than the global one, because it reads evidence on every call.
+   */
+  app.post(
+    '/v1/preflight/dry-run',
+    {
+      preHandler: requireScope('integrator:preflight'),
+      config: { rateLimit: { max: DRY_RUN_PER_MINUTE, timeWindow: '1 minute' } },
+    },
+    async (request, reply) => {
+      const parsed = preflightRequestSchema.safeParse(request.body);
+      if (!parsed.success) {
+        return send(
+          reply,
+          problem.badRequest(
+            'Invalid preflight request.',
+            parsed.error.issues.map((i) => ({ path: i.path.join('.'), message: i.message })),
+          ),
+        );
+      }
+
+      const evidence = await deps.loadEvidence(parsed.data.assetId);
+      const response = runPreflightDryRun(parsed.data, evidence, {
+        policy: deps.policy,
+        nowMs: now(),
+        requestId: request.correlationId,
+      });
+      // Checked on the way out as well: a refactor that let a receipt into this response
+      // fails here rather than reaching a client.
+      const checked = preflightDryRunResponseSchema.safeParse(response);
+      if (!checked.success) return send(reply, problem.internal(request.correlationId));
+
+      logger.info('preflight dry run evaluated', {
+        correlationId: request.correlationId,
+        assetId: parsed.data.assetId,
+        decision: response.decision,
+        reasonCodes: response.reasonCodes,
+        principal: request.principal?.id,
+      });
+      return checked.data;
     },
   );
 

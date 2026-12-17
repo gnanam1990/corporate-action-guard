@@ -1,0 +1,5 @@
+root = Answer("Reasons behind the verdict", [verdict, sources, incidents, note])
+verdict = PreflightVerdict("check-AAPLx-deposit")
+sources = SourceMatrix("AAPLx")
+incidents = IncidentList(["00000000-0000-4000-8000-000000000901"], @OpenIncidents("AAPLx"))
+note = Note("Each reason code comes from the guard itself. New evidence clears it, not this screen.", "warn")
