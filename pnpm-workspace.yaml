@@ -4,3 +4,8 @@ packages:
 allowBuilds:
   # OpenUI lang-core ships a telemetry postinstall; it is not needed to build or run.
   '@openuidev/lang-core': false
+overrides:
+  # Security advisories in transitive dependencies pinned by their parents (vitest, viem).
+  vite: ^8.2.5
+  ws: ^8.23.0
+  source-map-js: ^1.2.2
